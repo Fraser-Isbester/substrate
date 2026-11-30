@@ -79,6 +79,37 @@ func TestPortFlagDefault(t *testing.T) {
 	}
 }
 
+func TestResolveGRPCListenAddr(t *testing.T) {
+	def := net.JoinHostPort("", strconv.Itoa(atelet.DefaultPort))
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		want    string
+		wantErr bool
+	}{
+		{name: "default", want: def},
+		{name: "listen addr", args: []string{"--grpc-listen-addr=10.0.0.5:21998"}, want: "10.0.0.5:21998"},
+		{name: "deprecated port", args: []string{"--port=4000"}, want: ":4000"},
+		{name: "both", args: []string{"--grpc-listen-addr=10.0.0.5:21998", "--port=4000"}, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fs := pflag.NewFlagSet("atelet", pflag.ContinueOnError)
+			addr := fs.String("grpc-listen-addr", def, "")
+			port := fs.Int("port", atelet.DefaultPort, "")
+			if err := fs.Parse(tc.args); err != nil {
+				t.Fatal(err)
+			}
+			got, err := resolveGRPCListenAddr(fs, *addr, *port)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("err = %v, wantErr %v", err, tc.wantErr)
+			}
+			if got != tc.want {
+				t.Errorf("got %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // The snapshot delay flags must be positive, the upload timeout must not be
 // negative (0 turns it off), and the upload delay must not exceed the detach
 // delay, which the defaults satisfy too.
