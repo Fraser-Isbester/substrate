@@ -100,7 +100,8 @@ import (
 )
 
 var (
-	port              = pflag.Int("port", atelet.DefaultPort, "The port to listen on")
+	grpcListenAddr    = pflag.String("grpc-listen-addr", net.JoinHostPort("", strconv.Itoa(atelet.DefaultPort)), "Address and port the gRPC server should listen on. ate-api-server dials atelet on the node IP at port "+strconv.Itoa(atelet.DefaultPort)+".")
+	port              = pflag.Int("port", atelet.DefaultPort, "The port to listen on, on all interfaces.")
 	metricsListenAddr = pflag.String("metrics-listen-addr", ":9090", "Address and port the prometheus metrics server should listen on.")
 	healthListenAddr  = pflag.String("health-listen-addr", ":9091", "Address and port the /readyz and /healthz probe server should listen on.")
 
@@ -146,6 +147,7 @@ var (
 var _ imagecache.CandidateKeychain = (*credentialprovider.Keychain)(nil)
 
 func main() {
+	_ = pflag.CommandLine.MarkDeprecated("port", "use --grpc-listen-addr")
 	pflag.Parse()
 	if *showVersion {
 		fmt.Println(version.String())
@@ -168,6 +170,10 @@ func main() {
 	}
 	if err := validateSnapshotWorkerFlags(); err != nil {
 		serverboot.Fatal(ctx, "Invalid snapshot worker flags", err)
+	}
+	listenAddr, err := resolveGRPCListenAddr(pflag.CommandLine, *grpcListenAddr, *port)
+	if err != nil {
+		serverboot.Fatal(ctx, "Invalid gRPC listen flags", err)
 	}
 
 	// Kept separate from ctx so in-flight work (e.g. a Checkpoint/Restore
@@ -550,7 +556,7 @@ func main() {
 	// Workers already registered with the control plane may be sent actors
 	// the moment atelet is reachable; the runtime index loaded above is what
 	// makes that safe after a restart.
-	lis, err := net.Listen("tcp", ":"+strconv.Itoa(*port))
+	lis, err := net.Listen("tcp", listenAddr)
 	if err != nil {
 		serverboot.Fatal(ctx, "Failed to listen", err)
 	}
@@ -634,6 +640,19 @@ const maxSnapshotUploadEstMiBps = 1 << 20
 // delay, since a detach uploads the latest local snapshot anyway. The upload
 // timeout must not be negative, and the upload throughput must be between 0
 // and maxSnapshotUploadEstMiBps: 0 turns either off.
+// resolveGRPCListenAddr returns the gRPC listen address, honoring the
+// deprecated --port when --grpc-listen-addr is not set.
+func resolveGRPCListenAddr(fs *pflag.FlagSet, addr string, port int) (string, error) {
+	switch {
+	case fs.Changed("grpc-listen-addr") && fs.Changed("port"):
+		return "", errors.New("set only one of --grpc-listen-addr and --port")
+	case fs.Changed("port"):
+		return net.JoinHostPort("", strconv.Itoa(port)), nil
+	default:
+		return addr, nil
+	}
+}
+
 func validateSnapshotDelayFlags() error {
 	if *snapshotUploadDelay <= 0 {
 		return fmt.Errorf("--snapshot-upload-delay %v must be > 0", *snapshotUploadDelay)
